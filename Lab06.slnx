@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Clinic.Server/Clinic.Server.csproj" />
+  <Project Path="Clinic.Shared/Clinic.Shared.csproj" />
+  <Project Path="Lab06/Lab06.csproj" />
+</Solution>
