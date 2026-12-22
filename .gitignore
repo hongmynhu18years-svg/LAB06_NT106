@@ -1,0 +1,11 @@
+bin/
+obj/
+data/
+publish_client/
+.vs/
+*.user
+
+bin/
+obj/
+.vs/
+*.user
