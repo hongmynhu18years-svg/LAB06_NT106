@@ -1,54 +1,48 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Sockets;
-using System.Text;
-using Server;
-using Shared;
+using PhongKham;
 
-Console.OutputEncoding = Encoding.UTF8;
-
-if (args.Contains("--test"))
-{
-    await Framing.SelfTestAsync();
-    await ClinicDb.SelfTestAsync();
-    Console.WriteLine("ALL SERVER SELF-TESTS PASSED (D1, D3, D5, D6, D7)!");
-    return;
-}
-
-int port = args.Length > 0 && int.TryParse(args[0], out var p) ? p : 5000;
-var baseDir = Path.Combine(AppContext.BaseDirectory, "data");
-Directory.CreateDirectory(baseDir);
-var dbPath = Path.Combine(baseDir, "clinic.db");
-var db = new ClinicDb(dbPath, Path.Combine(baseDir, "uploads"));
+int port = args.Length > 0 ? int.Parse(args[0]) : 5000;
+var clinic = new Clinic(args.Length > 1 ? args[1] : "data");
+int delayMs = 0;   // lenh "cham 3000": tre phan hoi de demo ngat mang (D5)
 
 var listener = new TcpListener(IPAddress.Any, port);
 listener.Start();
+Console.WriteLine($"May chu dang nghe cong {port}. Lenh: dem | tongket | cham <ms>");
 
-Console.WriteLine($"=== CLINIC SERVER LISTENING ON PORT {port} ===");
-foreach (var ip in Dns.GetHostEntry(Dns.GetHostName()).AddressList.Where(a => a.AddressFamily == AddressFamily.InterNetwork))
-    Console.WriteLine($"  LAN IP: {ip}:{port}");
-Console.WriteLine($"DB: {dbPath}");
-Console.WriteLine("SQL kiem tra D5/D7: SELECT Status, COUNT(*) FROM Visits GROUP BY Status;");
-Console.WriteLine("                    SELECT COUNT(*), COUNT(DISTINCT QueueNumber) FROM Visits;");
+_ = Task.Run(async () =>
+{
+    while (true)
+    {
+        var client = await listener.AcceptTcpClientAsync();
+        _ = Task.Run(() => Serve(client));      // moi ket noi mot task -> gui anh nang khong chan ai
+    }
+});
 
 while (true)
 {
-    var client = await listener.AcceptTcpClientAsync();
-    _ = Task.Run(async () =>
+    var line = Console.ReadLine();
+    if (line == null) await Task.Delay(Timeout.Infinite);
+    if (line == "dem") Console.WriteLine(clinic.Count());
+    else if (line == "tongket") Console.WriteLine(clinic.Summary());
+    else if (line!.StartsWith("cham ") && int.TryParse(line[5..], out var ms)) delayMs = ms;
+}
+
+async Task Serve(TcpClient client)
+{
+    using (client)
     {
         try
         {
-            client.NoDelay = true;
-            using var _ = client;
-            using var stream = client.GetStream();
-            while (await Framing.ReadAsync(stream) is { } req)
-            {
-                var (resp, bin) = await db.HandleAsync(req.Msg, req.Bin);
-                await Framing.WriteAsync(stream, resp, bin);
-            }
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            var stream = client.GetStream();
+            var (req, data) = await Net.ReadAsync<Request>(stream, cts.Token);
+            var (res, outData) = clinic.Handle(req, data);
+            if (req.Op != "state" && delayMs > 0) await Task.Delay(delayMs);
+            if (req.Op != "state")
+                Console.WriteLine($"{DateTime.Now:HH:mm:ss} {req.Op,-9} {(res.Ok ? "OK  " : "LOI ")} {res.Message}");
+            await Net.WriteAsync(stream, res, outData, cts.Token);
         }
-        catch (Exception ex) when (ex is IOException or SocketException or InvalidDataException)
-        {
-            // Client ngắt mạng đột ngột (D5) -> bỏ qua socket đó, không sập Server
-        }
-    });
+        catch (Exception e) { Console.WriteLine("Ket noi loi: " + e.Message); }
+    }
 }
